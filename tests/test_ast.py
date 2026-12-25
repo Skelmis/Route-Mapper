@@ -167,6 +167,27 @@ def test_method_argument_parsing(parse, argument, argument_type, is_nullable, de
 
 
 @pytest.mark.parametrize(
+    "arguments, expected",
+    [
+        ("params int[] p", [("int[]", "p", False, [])]),
+        ("int x, params List<int> p", [("int", "x", False, []), ("List<int>", "p", False, [])]),
+        (
+            "[FromBody] int x, [FromQuery] params string[]? p",
+            [("int", "x", False, ["FromBody"]), ("string[]", "p", True, ["FromQuery"])],
+        ),
+        ("/* comment */ int x", [("int", "x", False, [])]),
+        ("", []),
+    ],
+)
+def test_params_and_comments_in_argument_list(parse, arguments, expected):
+    (method,) = parse(f"public int A({arguments}) {{}}").methods
+    assert [
+        (a.argument_type, a.argument_name, a.is_nullable, [attr.name for attr in a.attributes])
+        for a in method.arguments
+    ] == expected
+
+
+@pytest.mark.parametrize(
     "return_type",
     [
         "Task<IActionResult>",
