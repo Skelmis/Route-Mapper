@@ -220,7 +220,9 @@ The following file output is generated for at a glance review:
 ```json
 {
     "class_name": "WeatherForecastController",
-    "is_public_class": true,
+    "modifiers": [
+        "public"
+    ],
     "attributes": [
         {
             "name": "ApiController",
@@ -364,4 +366,5 @@ The following file output is generated for at a glance review:
 - Everything is a string. It's in the source as `1`? Cool, now it's `"1"`. Types are hard and too complicated for this use-case.
 - Inheritance is not handled. If your API has parent class functionality, this will not see it. 
 - A class counts as a controller if its name ends in `Controller`, it has `[ApiController]` or `[Controller]`, or its base class name ends in `Controller` or `ControllerBase`. Controllers that inherit from a base class with any other name are missed.
+- `partial` classes are not merged. Each part is reported by itself, using only the attributes, base class and modifiers written on that part. This means a route can show as not needing authentication when `[Authorize]` is on another part. Parts that don't look like a controller by themselves are missed. Check these by hand when `modifiers` contains `partial`.
 - Default routes are only read from `MapControllerRoute` and `MapDefaultControllerRoute`, and the pattern must be a plain string containing `{controller}` and `{action}`. Other patterns are skipped without a warning. This includes patterns held in variables, `MapAreaControllerRoute`, `MapGroup` prefixes and custom conventions.

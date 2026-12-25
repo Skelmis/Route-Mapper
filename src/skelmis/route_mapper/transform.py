@@ -43,11 +43,12 @@ class Route:
 @dataclasses.dataclass
 class APIClass:
     class_name: str
-    is_public_class: bool
     base_api_route: list[str]
     base_api_route_raw: list[str]
     requires_authentication: bool
     authorisation_policies: list[str]
+    # With partial, other parts can hold routes and auth this part doesn't show
+    modifiers: list[str] = dataclasses.field(default_factory=list)
     attributes: list[Attribute] = dataclasses.field(default_factory=list)
     routes: list[Route] = dataclasses.field(default_factory=list)
 
@@ -101,7 +102,7 @@ def transform_ast_to_routes(
         attributes=ast_api_class.attributes,
         routes=routes,
         class_name=ast_api_class.class_name,
-        is_public_class=ast_api_class.is_public_class,
+        modifiers=ast_api_class.modifiers,
         base_api_route=ast_api_class.get_class_routes(),
         base_api_route_raw=ast_api_class.get_class_routes(replace=False),
         requires_authentication=ast_api_class.requires_authentication,

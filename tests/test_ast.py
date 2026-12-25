@@ -53,26 +53,6 @@ def test_every_controller_in_a_file_is_found(source, expected):
     "modifiers, expected",
     [
         ("public", True),
-        ("internal", False),
-        ("", False),
-        (
-            "public sealed",
-            True,
-        ),
-        (
-            "public partial",
-            True,
-        ),
-    ],
-)
-def test_class_visibility(parse, modifiers, expected):
-    assert parse(modifiers=modifiers).is_public_class is expected
-
-
-@pytest.mark.parametrize(
-    "modifiers, expected",
-    [
-        ("public", True),
         ("public async", True),
         ("public override", True),
         ("private", False),

@@ -132,6 +132,20 @@ def test_route_authorisation(route_map, class_attrs, method_attrs, required, pol
     assert route.inherited_authorisation_policies == inherited
 
 
+@pytest.mark.parametrize(
+    "modifiers, expected",
+    [
+        ("public", ["public"]),
+        ("public sealed partial", ["public", "sealed", "partial"]),
+        ("internal abstract", ["internal", "abstract"]),
+        ("", []),
+    ],
+)
+def test_class_modifiers(parse, route_map, modifiers, expected):
+    assert parse(modifiers=modifiers).as_dict()["modifiers"] == expected
+    assert route_map(modifiers=modifiers).as_dict()["modifiers"] == expected
+
+
 def test_class_level_fields(route_map):
     api_class = route_map(attrs='[Authorize("P")] [Route("v1/[controller]")] [Route("v2")]')
     assert api_class.class_name == "FooController"
