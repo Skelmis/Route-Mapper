@@ -119,6 +119,8 @@ class Method:
 class APIClass:
     class_name: str
     is_public_class: bool
+    # With partial, other parts can hold routes and auth this part doesn't show
+    modifiers: list[str] = dataclasses.field(default_factory=list)
     attributes: list[Attribute] = dataclasses.field(default_factory=list)
     methods: list[Method] = dataclasses.field(default_factory=list)
 
@@ -323,13 +325,13 @@ class RMAstWalker(ASTVisitor):
         attached_attributes: list[Attribute] = []
         methods: list[Method] = []
         class_name: str | None = None
-        public_class: bool = False
+        modifiers: list[str] = []
         for child in class_node.children:
             match child.type:
                 case "attribute_list":
                     attached_attributes.extend(self.extract_attributes(child))
                 case "modifier":
-                    public_class = public_class or child.children[0].type == "public"
+                    modifiers.append(child.text.decode())
                 case "identifier":
                     class_name = child.text.decode()
                 case "declaration_list":
@@ -342,7 +344,8 @@ class RMAstWalker(ASTVisitor):
             attributes=attached_attributes,
             methods=methods,
             class_name=class_name,
-            is_public_class=public_class,
+            is_public_class="public" in modifiers,
+            modifiers=modifiers,
         )
 
     def build_class_methods(self, method_node: Node) -> Method:
