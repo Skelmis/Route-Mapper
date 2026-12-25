@@ -220,7 +220,6 @@ The following file output is generated for at a glance review:
 ```json
 {
     "class_name": "WeatherForecastController",
-    "is_public_class": true,
     "modifiers": [
         "public"
     ],

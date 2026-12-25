@@ -135,6 +135,7 @@ def test_route_authorisation(route_map, class_attrs, method_attrs, required, pol
 @pytest.mark.parametrize(
     "modifiers, expected",
     [
+        ("public", ["public"]),
         ("public sealed partial", ["public", "sealed", "partial"]),
         ("internal abstract", ["internal", "abstract"]),
         ("", []),

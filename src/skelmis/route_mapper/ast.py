@@ -118,7 +118,6 @@ class Method:
 @dataclasses.dataclass
 class APIClass:
     class_name: str
-    is_public_class: bool
     # With partial, other parts can hold routes and auth this part doesn't show
     modifiers: list[str] = dataclasses.field(default_factory=list)
     attributes: list[Attribute] = dataclasses.field(default_factory=list)
@@ -344,7 +343,6 @@ class RMAstWalker(ASTVisitor):
             attributes=attached_attributes,
             methods=methods,
             class_name=class_name,
-            is_public_class="public" in modifiers,
             modifiers=modifiers,
         )
 
