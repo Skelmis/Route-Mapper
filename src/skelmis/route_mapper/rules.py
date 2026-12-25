@@ -58,6 +58,21 @@ class RoutesPerAuthorisationPolicy:
         return dataclasses.asdict(self)
 
 
+def normalise_policy(policy: str) -> str:
+    """Give policies that mean the same thing the same text"""
+    name, _, value = policy.partition(" = ")
+    if name == "Policy":
+        # Authorize(Policy = "P") is the same as Authorize("P")
+        return value
+
+    if name in ("Roles", "AuthenticationSchemes") and '"' not in value:
+        # Order and spacing don't matter. Quotes mean it is an expression, not a plain list
+        items = {item.strip() for item in value.split(",")} - {""}
+        return f"{name} = {', '.join(sorted(items))}"
+
+    return policy
+
+
 def get_routes_group_by_authz(*api_classes: transform.APIClass) -> RoutesPerAuthorisationPolicy:
     routes: dict[tuple[bool, frozenset[str]], list[transform.Route]] = defaultdict(list)
     for api_class in api_classes:
@@ -67,7 +82,7 @@ def get_routes_group_by_authz(*api_classes: transform.APIClass) -> RoutesPerAuth
                 continue
 
             policies = route.authorisation_policies + route.inherited_authorisation_policies
-            policies = frozenset(sorted(policies, key=lambda p: len(p), reverse=True))
+            policies = frozenset(normalise_policy(policy) for policy in policies)
             routes[(route.requires_authentication, policies)].append(route)
 
     rp = RoutesPerAuthorisationPolicy()
@@ -76,7 +91,8 @@ def get_routes_group_by_authz(*api_classes: transform.APIClass) -> RoutesPerAuth
         affected_method_names = [f"{r.controller}:{r.method_name}" for r in v]
         rp.routes.append(
             AuthorisationPolicy(
-                applied_policies=list(policies),
+                # Longest first, then by name so the output is the same on every run
+                applied_policies=sorted(policies, key=lambda p: (-len(p), p)),
                 routes=v,
                 requires_authentication=requires_authentication,
                 affected_method_names=list(sorted(affected_method_names))
