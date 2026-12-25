@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from skelmis.route_mapper import file_to_api_class
+from skelmis.route_mapper import file_to_api_class, file_to_api_classes
 
 README = Path(__file__).parent.parent / "readme.md"
 
@@ -37,6 +37,29 @@ def test_class_is_found_inside_namespace(namespace):
 )
 def test_controller_is_kept_when_file_has_other_classes(source):
     assert file_to_api_class(source).class_name == "FooController"
+
+
+@pytest.mark.parametrize(
+    "source, expected",
+    [
+        ("class FooController {} class BarController {}", ["FooController", "BarController"]),
+        ("class FooDto {} class FooController {}", ["FooController"]),
+        # The name doesn't matter with an attribute or a controller as the base class
+        ("class FooDto {} [ApiController] class Foo {}", ["Foo"]),
+        ("[Controller] class Foo {}", ["Foo"]),
+        ("class Foo : ControllerBase {}", ["Foo"]),
+        ("class Foo : Microsoft.AspNetCore.Mvc.Controller, IFoo {}", ["Foo"]),
+        ("class Foo : BaseController<Bar> {}", ["Foo"]),
+        ("class Foo(int x) : BaseController(x) {}", ["Foo"]),
+        # ASP.NET Core ignores these
+        ("[NonController] class FooController {}", []),
+        ("class Foo { class BarController {} }", []),
+        ("class Foo : IFooController {}", []),
+        ("class Foo : Bar {}", []),
+    ],
+)
+def test_every_controller_in_a_file_is_found(source, expected):
+    assert [api_class.class_name for api_class in file_to_api_classes(source)] == expected
 
 
 @pytest.mark.parametrize(

@@ -26,7 +26,7 @@ To this end the `rules` folder provides a file per rule. Rules provide a descrip
 
 Install with: `pip install route-mapper` or `uv add route-mapper`
 
-Copy the following file and run it from the folder containing `Program.cs` (or `Startup.cs`). It reads the default routes from there, then searches that folder and its subfolders for `*Controller.cs` files.
+Copy the following file and run it from the folder containing `Program.cs` (or `Startup.cs`). It reads the default routes from there, then searches every `.cs` file in that folder and its subfolders for controllers.
 
 ```python
 import json
@@ -55,22 +55,24 @@ def main():
     controllers_folder.mkdir(parents=True, exist_ok=True)
     rules_folder.mkdir(parents=True, exist_ok=True)
 
-    for file in base_path.rglob("**/*Controller.cs"):
-        file_content = file.read_text()
+    for file in base_path.rglob("*.cs"):
+        # A controller can be in any file, and a file can have several
         try:
-            api_class: route_mapper.ast.APIClass = route_mapper.file_to_api_class(file_content)
-            route_class: route_mapper.transform.APIClass = route_mapper.transform_ast_to_routes(
-                api_class, conventional_routes
-            )
+            route_classes: list[route_mapper.transform.APIClass] = [
+                route_mapper.transform_ast_to_routes(api_class, conventional_routes)
+                for api_class in route_mapper.file_to_api_classes(file.read_text())
+            ]
         except:
             print(f"Error while working on file {file}, skipping", file=sys.stderr)
             continue
 
-        api_classes.append(route_class)
+        api_classes.extend(route_classes)
         # Areas can reuse controller names, so keep the folder in the file name
         output_name = ".".join(file.relative_to(base_path).parts)
-        with open(controllers_folder / f"{output_name}.json", "w") as f:
-            f.write(json.dumps(route_class.as_dict(), indent=4))
+        for route_class in route_classes:
+            output_file = controllers_folder / f"{output_name}.{route_class.class_name}.json"
+            with open(output_file, "w") as f:
+                f.write(json.dumps(route_class.as_dict(), indent=4))
 
     implicit_routes: rules.ImplicitRoutes = rules.get_implicit_routes(*api_classes)
     with open(output_folder / "rules" / f"implicit_routes.json", "w") as f:
@@ -98,6 +100,7 @@ For an example of how to retrieve the raw results from the CST level, please ref
 
 ```python
 import json
+import sys
 from pathlib import Path
 
 from skelmis import route_mapper
@@ -109,11 +112,16 @@ def main():
     )
     output_folder: Path = Path("output")
     output_folder.mkdir(parents=True, exist_ok=True)
-    for file in base_path.rglob("**/*Controller.cs"):
-        file_content = file.read_text()
-        api_class: route_mapper.ast.APIClass = route_mapper.file_to_api_class(file_content)
-        with open(output_folder / f"{file.name}.json", "w") as f:
-            f.write(json.dumps(api_class.as_dict(), indent=4))
+    for file in base_path.rglob("*.cs"):
+        try:
+            api_classes = route_mapper.file_to_api_classes(file.read_text())
+        except:
+            print(f"Error while working on file {file}, skipping", file=sys.stderr)
+            continue
+
+        for api_class in api_classes:
+            with open(output_folder / f"{file.name}.{api_class.class_name}.json", "w") as f:
+                f.write(json.dumps(api_class.as_dict(), indent=4))
 
     print("Done")
 
@@ -355,4 +363,5 @@ The following file output is generated for at a glance review:
 
 - Everything is a string. It's in the source as `1`? Cool, now it's `"1"`. Types are hard and too complicated for this use-case.
 - Inheritance is not handled. If your API has parent class functionality, this will not see it. 
+- A class counts as a controller if its name ends in `Controller`, it has `[ApiController]` or `[Controller]`, or its base class name ends in `Controller` or `ControllerBase`. Controllers that inherit from a base class with any other name are missed.
 - Default routes are only read from `MapControllerRoute` and `MapDefaultControllerRoute`, and the pattern must be a plain string containing `{controller}` and `{action}`. Other patterns are skipped without a warning. This includes patterns held in variables, `MapAreaControllerRoute`, `MapGroup` prefixes and custom conventions.
