@@ -287,18 +287,37 @@ class APIClass:
 # noinspection PyMethodMayBeStatic
 class RMAstWalker(ASTVisitor):
     def __init__(self):
-        self.api_class: APIClass | None = None
+        self.controllers: list[APIClass] = []
 
-    def visit(self, node: Node):
+    def visit(self, node: Node) -> bool | None:
         match node.type:
             case "class_declaration":
                 api_class = self.build_class(node)
-                # Prefer the first controller, otherwise the first class
-                if self.api_class is None or (
-                    api_class.class_name.endswith("Controller")
-                    and not self.api_class.class_name.endswith("Controller")
-                ):
-                    self.api_class = api_class
+                if self.is_controller(api_class, node):
+                    self.controllers.append(api_class)
+
+                # Nested classes are never controllers
+                return False
+
+    def is_controller(self, api_class: APIClass, class_node: Node) -> bool:
+        attributes = {attr.name for attr in api_class.attributes}
+        if "NonController" in attributes:
+            return False
+
+        if api_class.class_name.endswith("Controller") or attributes & {
+            "ApiController",
+            "Controller",
+        }:
+            return True
+
+        for child in class_node.named_children:
+            if child.type == "base_list":
+                # The base class always comes before any interfaces
+                base = child.named_children[0].text.decode().split("<")[0].split(".")[-1]
+                is_interface = re.match(r"I[A-Z]", base) is not None
+                return base.endswith(("Controller", "ControllerBase")) and not is_interface
+
+        return False
 
     def build_class(self, class_node: Node) -> APIClass:
         attached_attributes: list[Attribute] = []
@@ -426,11 +445,12 @@ class RMAstWalker(ASTVisitor):
         return value
 
 
-def file_to_api_class(file_content: str) -> APIClass:
+def file_to_api_classes(file_content: str) -> list[APIClass]:
+    """Every controller in the file"""
     source_ast: SourceCodeAST = code_ast.ast(file_content, lang="c_sharp")
     rm_ast_walker = RMAstWalker()
     rm_ast_walker.walk(source_ast.root_node())
-    return rm_ast_walker.api_class
+    return rm_ast_walker.controllers
 
 
 class ConventionalRouteWalker(ASTVisitor):
