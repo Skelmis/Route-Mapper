@@ -39,7 +39,8 @@ def test_auth_is_inherited_from_another_file(
     map_files, base_attrs, child_attrs, method_attrs, required, policies, inherited
 ):
     controllers = map_files(
-        f"{child_attrs} class FooController : BaseController {{ {method_attrs} public int A() {{}} }}",
+        f"{child_attrs} class FooController : BaseController {{ "
+        f"{method_attrs} public int A() {{}} }}",
         f"{base_attrs} abstract class BaseController : ControllerBase {{}}",
     )
     (route,) = controllers["FooController"].routes
@@ -58,7 +59,8 @@ def test_auth_is_inherited_from_another_file(
 )
 def test_class_route_is_inherited(map_files, child_attrs, expected):
     controllers = map_files(
-        f'{child_attrs} class FooController : BaseController {{ [HttpGet("a")] public int A() {{}} }}',
+        f"{child_attrs} class FooController : BaseController {{ "
+        f'[HttpGet("a")] public int A() {{}} }}',
         '[Route("api/[controller]")] abstract class BaseController {}',
     )
     assert controllers["FooController"].routes[0].accessible_at_urls == expected
@@ -133,7 +135,8 @@ def test_overridden_methods(map_files, child_method, expected):
 )
 def test_overrides_of_methods_outside_the_source(map_files, base, expected):
     controllers = map_files(
-        f"class FooController : {base} {{ public override int Json(Foo x) {{}} public int A() {{}} }}",
+        f"class FooController : {base} {{ "
+        f"public override int Json(Foo x) {{}} public int A() {{}} }}",
         "abstract class MyBase : Controller {}",
     )
     assert [route.method_name for route in controllers["FooController"].routes] == expected
