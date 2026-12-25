@@ -10,6 +10,9 @@ import code_ast
 from code_ast import ASTVisitor, SourceCodeAST
 from tree_sitter import Node
 
+# Name = "GetWeatherForecast", as opposed to a positional argument
+NAMED_ARGUMENT = re.compile(r"^\w+ = ")
+
 
 @dataclasses.dataclass
 class Attribute:
@@ -95,7 +98,7 @@ class Method:
         policies: list[str] = []
         for attr in self.attributes:
             if attr.name == "Authorize" and attr.arguments is not None:
-                policies.append(attr.arguments[0])
+                policies.extend(attr.arguments)
 
         return policies
 
@@ -167,34 +170,30 @@ class APIClass:
         policies: list[str] = []
         for attr in self.attributes:
             if attr.name == "Authorize" and attr.arguments is not None:
-                policies.append(attr.arguments[0])
+                policies.extend(attr.arguments)
 
         return policies
 
-    def get_class_route(self, *, replace: bool = True) -> str:
-        url = None
-        for attr in self.attributes:
-            if attr.name == "Route":
-                url = attr.arguments[0]
-                if replace:
-                    url = url.replace("[controller]", self.cleaned_class_name).replace(
-                        "[area]", self.area
-                    )
+    def get_class_routes(self, *, replace: bool = True) -> list[str]:
+        # A controller can have several [Route] attributes. Technically
+        # the method derives the route if the parent doesnt set one. Also
+        # depends on the routing attribute used like Route vs HTTPGet
+        routes = [attr.arguments[0] for attr in self.attributes if attr.name == "Route"]
+        if replace:
+            routes = [
+                url.replace("[controller]", self.cleaned_class_name).replace("[area]", self.area)
+                for url in routes
+            ]
 
-        if url is None:
-            # Technically the method derives the route
-            # if the parent doesnt set one. Also depends
-            # on the routing attribute used like Route vs HTTPGet
-            url = ""
-
-        return url
+        return routes
 
     def get_method_verbs(self, method: Method) -> list[str]:
         verbs: list[str] = []
         for attr in method.attributes:
             if attr.name == "AcceptVerbs":
                 for item in attr.arguments:
-                    verbs.append(item.upper())
+                    if not NAMED_ARGUMENT.match(item):
+                        verbs.append(item.upper())
 
                 continue
 
@@ -206,52 +205,48 @@ class APIClass:
         return verbs
 
     def get_method_routes(self, method: Method) -> list[str]:
-        routes: list[str] = []
-        base_route: str | None = None
-        class_base = self.get_class_route()
+        templates: list[str] = []
+        has_bare_verb = False
         for attr in method.attributes:
-            if attr.name not in  ("Route", "AcceptVerbs")and not attr.name.startswith("Http"):
+            arguments = attr.arguments or []
+            if attr.name == "AcceptVerbs":
+                # AcceptVerbs("GET", Route = "woah")
+                found = [a.removeprefix("Route = ") for a in arguments if a.startswith("Route = ")]
+
+            elif attr.name == "Route" or attr.name.startswith("Http"):
+                # HttpGet(Name = "GetWeatherForecast") has no template
+                found = [a for a in arguments[:1] if not NAMED_ARGUMENT.match(a)]
+
+            else:
                 continue
 
-            method_route =""
-            if attr.name.startswith("Http"):
-                if attr.arguments is None:
-                    # [HttpGet]
-                    base_route = class_base.replace("[action]", method.method_name)
-                    continue
+            templates.extend(found)
+            if not found:
+                has_bare_verb = True
 
-                method_route = attr.arguments[0]
-                if re.match(r"^ *[a-zA-Z0-9]+ ?=", method_route):
-                    # Argument, not route
-                    # HttpGet(Name = "GetWeatherForecast")
-                    base_route = class_base.replace("[action]", method.method_name)
-                    continue
+        class_routes = self.get_class_routes()
+        routes: list[str] = []
+        for template in templates:
+            if template.startswith(("/", "~/")):
+                # Absolute, so ignores the class route
+                routes.append(template.removeprefix("~"))
 
-            elif attr.name == 'Route':
-                method_route = attr.arguments[0]
-
-            elif attr.name == "AcceptVerbs":
-                method_route = self.get_class_route(replace=False)
-
-            method_route = (
-                method_route.replace(
-                    "[controller]",
-                    self.cleaned_class_name,
-                )
-                .replace("[area]", self.area)
-                .replace("[action]", method.method_name)
-            )
-            if method_route.startswith("/"):
-                routes.append(method_route)
             else:
-                routes.append(
-                    "/".join([class_base.replace("[action]", method.method_name), method_route])
-                )
+                for base in class_routes or [""]:
+                    routes.append(f"{base}/{template}" if template else base or "/")
 
-        if not routes and base_route is not None and base_route:
-            routes.append(base_route)
+        if has_bare_verb and not method.has_route_attribute:
+            # [HttpGet] is served from the class route. With a [Route]
+            # on the method it only limits the verbs of that route
+            routes.extend(class_routes)
 
-        return routes
+        routes = [
+            route.replace("[controller]", self.cleaned_class_name)
+            .replace("[area]", self.area)
+            .replace("[action]", method.method_name)
+            for route in routes
+        ]
+        return list(dict.fromkeys(routes))
 
     def uses_conventional_routing(self, method: Method) -> bool:
         # Attribute routes opt out of conventional routing, and [ApiController] requires them
@@ -259,9 +254,15 @@ class APIClass:
             return False
 
         return not method.has_route_attribute and not any(
-            attr.name.startswith("Http")
-            and attr.arguments
-            and not re.match(r"^ *[a-zA-Z0-9]+ ?=", attr.arguments[0])
+            (
+                attr.name.startswith("Http")
+                and attr.arguments
+                and not NAMED_ARGUMENT.match(attr.arguments[0])
+            )
+            or (
+                attr.name == "AcceptVerbs"
+                and any(a.startswith("Route = ") for a in attr.arguments or [])
+            )
             for attr in method.attributes
         )
 
@@ -291,7 +292,13 @@ class RMAstWalker(ASTVisitor):
     def visit(self, node: Node):
         match node.type:
             case "class_declaration":
-                self.api_class = self.build_class(node)
+                api_class = self.build_class(node)
+                # Prefer the first controller, otherwise the first class
+                if self.api_class is None or (
+                    api_class.class_name.endswith("Controller")
+                    and not self.api_class.class_name.endswith("Controller")
+                ):
+                    self.api_class = api_class
 
     def build_class(self, class_node: Node) -> APIClass:
         attached_attributes: list[Attribute] = []
@@ -303,7 +310,7 @@ class RMAstWalker(ASTVisitor):
                 case "attribute_list":
                     attached_attributes.extend(self.extract_attributes(child))
                 case "modifier":
-                    public_class = child.children[0].type == "public"
+                    public_class = public_class or child.children[0].type == "public"
                 case "identifier":
                     class_name = child.text.decode()
                 case "declaration_list":
@@ -323,8 +330,8 @@ class RMAstWalker(ASTVisitor):
         attributes: list[Attribute] = []
         arguments: list[Argument] = []
         method_identifiers: list[str] = []
-        return_type: str | None = None
-        method_name: str | None = None
+        return_type = method_node.child_by_field_name("returns").text.decode()
+        method_name = method_node.child_by_field_name("name").text.decode()
 
         for node in method_node.children:
             match node.type:
@@ -332,10 +339,6 @@ class RMAstWalker(ASTVisitor):
                     attributes.extend(self.extract_attributes(node))
                 case "modifier":
                     method_identifiers.append(node.children[0].text.decode())
-                case "generic_name":
-                    return_type = node.text.decode()
-                case "identifier":
-                    method_name = node.text.decode()
                 case "parameter_list":
                     for arg_node in node.named_children:
                         arguments.append(self.extract_argument(arg_node))
@@ -349,28 +352,20 @@ class RMAstWalker(ASTVisitor):
         )
 
     def extract_argument(self, argument_node: Node) -> Argument:
-        argument_type = None
-        argument_name = None
         argument_default: str | None = None
         has_default_argument: bool = False
-        is_nullable: bool = False
         attributes: list[Attribute] = []
+
+        type_node = argument_node.child_by_field_name("type")
+        name_node = argument_node.child_by_field_name("name")
+        is_nullable: bool = type_node is not None and type_node.type == "nullable_type"
+        if is_nullable:
+            type_node = type_node.child_by_field_name("type")
+
         for node in argument_node.children:
             match node.type:
                 case "attribute_list":
                     attributes.extend(self.extract_attributes(node))
-                case "predefined_type":
-                    # non-nullable
-                    argument_type = node.text.decode()
-                case "nullable_type":
-                    assert node.children[0].type in (
-                        "predefined_type",
-                        "identifier",
-                    ), "Expected to see the variable type"
-                    is_nullable = True
-                    argument_type = node.children[0].text.decode()
-                case "identifier":
-                    argument_name = node.text.decode()
                 case "=":
                     # We work off expectations next is default
                     arg_default_node = node.next_named_sibling
@@ -378,8 +373,8 @@ class RMAstWalker(ASTVisitor):
                     has_default_argument = True
 
         return Argument(
-            argument_type=argument_type,
-            argument_name=argument_name,
+            argument_type=type_node.text.decode() if type_node else None,
+            argument_name=name_node.text.decode() if name_node else None,
             argument_default=argument_default,
             has_default_argument=has_default_argument,
             is_nullable=is_nullable,
@@ -392,55 +387,38 @@ class RMAstWalker(ASTVisitor):
             if attribute.type != "attribute":
                 continue
 
-            name = None
-            args = None
-            for child in attribute.children:
-                match child.type:
-                    case "identifier":
-                        name = child.text
-                    case "attribute_argument_list":
-                        args = self.get_string_literal(child, [])
+            # Attributes can be written as Namespace.HttpGetAttribute or Foo<T>
+            name = attribute.child_by_field_name("name").text.decode()
+            name = name.split("<")[0].split(".")[-1].removesuffix("Attribute")
+            args = [
+                self.get_attribute_argument(argument)
+                for child in attribute.named_children
+                if child.type == "attribute_argument_list"
+                for argument in child.named_children
+                if argument.type == "attribute_argument"
+            ]
+            attributes.append(Attribute(name=name, arguments=args or None))
 
-            attributes.append(
-                Attribute(name=name.decode(), arguments=args if args is not None else None)
-            )
         return attributes
 
-    def get_string_literal(self, node: Node, content: list[str]) -> list[str]:
-        if len(node.named_children) == 0:
-            content.append(node.text.decode())
-            return content
+    def get_attribute_argument(self, argument_node: Node) -> str:
+        value_node = argument_node.named_children[-1]
+        if value_node.type.endswith("string_literal"):
+            value = "".join(
+                part.text.decode()
+                for part in value_node.named_children
+                if part.type.endswith(("_content", "escape_sequence"))
+            )
 
-        elif (
-            len(node.children) == 3
-            and node.children[0].type == "identifier"
-            and node.children[1].type == "="
-        ):
+        else:
+            value = value_node.text.decode()
+
+        if argument_node.children[1:] and argument_node.children[1].type == "=":
             # ErrorMessage = "Expected 1-10"
             # Policy = Policy.ManagementAccess
-            new_content = []
-            self.get_string_literal(node.named_children[0], new_content)
-            self.get_string_literal(node.named_children[1], new_content)
-            content.append(" = ".join(new_content))
-            return content
+            return f"{argument_node.children[0].text.decode()} = {value}"
 
-        elif (
-            len(node.children) == 3
-            and node.children[0].type == "identifier"
-            and node.children[1].type == "."
-        ):
-            # Handling for:
-            # Policy = Policy.ManagementAccess
-            new_content = []
-            self.get_string_literal(node.named_children[0], new_content)
-            self.get_string_literal(node.named_children[1], new_content)
-            content.append(".".join(new_content))
-            return content
-
-        for child in node.named_children:
-            self.get_string_literal(child, content)
-
-        return content
+        return value
 
 
 def file_to_api_class(file_content: str) -> APIClass:

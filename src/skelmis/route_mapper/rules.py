@@ -66,8 +66,7 @@ def get_routes_group_by_authz(*api_classes: transform.APIClass) -> RoutesPerAuth
                 routes[(route.requires_authentication, frozenset())].append(route)
                 continue
 
-            policies = route.authorisation_policies
-            policies.extend(route.inherited_authorisation_policies)
+            policies = route.authorisation_policies + route.inherited_authorisation_policies
             policies = frozenset(sorted(policies, key=lambda p: len(p), reverse=True))
             routes[(route.requires_authentication, policies)].append(route)
 

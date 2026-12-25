@@ -51,6 +51,7 @@ def test_patterns_are_extracted(source, expected):
         # Attribute routes are not reachable through conventional ones
         ("", '[HttpGet("a")]', [DEFAULT], ["/a"]),
         ("", '[Route("a")]', [DEFAULT], ["/a"]),
+        ("", '[AcceptVerbs("GET", Route = "a")]', [DEFAULT], ["/a"]),
         ('[Route("api")]', "[HttpGet]", [DEFAULT], ["api"]),
         ("[ApiController]", "[HttpGet]", [DEFAULT], []),
     ],
