@@ -26,7 +26,7 @@ To this end the `rules` folder provides a file per rule. Rules provide a descrip
 
 Install with: `pip install route-mapper` or `uv add route-mapper`
 
-Copy the following file and set `base_path` to the path of where the Controllers folder is located.
+Copy the following file and run it from the folder containing `Program.cs` (or `Startup.cs`). It reads the default routes from there, then searches that folder and its subfolders for `*Controller.cs` files.
 
 ```python
 import json
@@ -38,9 +38,16 @@ from skelmis.route_mapper import rules
 
 
 def main():
-    base_path: Path = Path(
-        "/path/to/folder/of/Controllers"
-    )
+    # Run this from the folder containing Program.cs
+    base_path: Path = Path.cwd()
+    startup_files = [f for f in base_path.glob("*.cs") if f.name in ("Program.cs", "Startup.cs")]
+    if not startup_files:
+        sys.exit(f"No Program.cs or Startup.cs in {base_path}")
+
+    conventional_routes: list[str] = []
+    for file in startup_files:
+        conventional_routes.extend(route_mapper.file_to_conventional_routes(file.read_text()))
+
     api_classes: list[route_mapper.transform.APIClass] = []
     output_folder: Path = Path("output")
     controllers_folder = output_folder / "controllers"
@@ -53,21 +60,25 @@ def main():
         try:
             api_class: route_mapper.ast.APIClass = route_mapper.file_to_api_class(file_content)
             route_class: route_mapper.transform.APIClass = route_mapper.transform_ast_to_routes(
-                api_class
+                api_class, conventional_routes
             )
         except:
             print(f"Error while working on file {file}, skipping", file=sys.stderr)
             continue
-            
+
         api_classes.append(route_class)
-        with open(output_folder / "controllers" / f"{file.name}.json", "w") as f:
+        # Areas can reuse controller names, so keep the folder in the file name
+        output_name = ".".join(file.relative_to(base_path).parts)
+        with open(controllers_folder / f"{output_name}.json", "w") as f:
             f.write(json.dumps(route_class.as_dict(), indent=4))
 
     implicit_routes: rules.ImplicitRoutes = rules.get_implicit_routes(*api_classes)
     with open(output_folder / "rules" / f"implicit_routes.json", "w") as f:
         f.write(json.dumps(implicit_routes.as_dict(), indent=4))
 
-    policy_grouped_routes: rules.RoutesPerAuthorisationPolicy = rules.get_routes_group_by_authz(*api_classes)
+    policy_grouped_routes: rules.RoutesPerAuthorisationPolicy = rules.get_routes_group_by_authz(
+        *api_classes
+    )
     with open(output_folder / "rules" / f"policy_grouped_routes.json", "w") as f:
         f.write(json.dumps(policy_grouped_routes.as_dict(), indent=4))
 
@@ -344,4 +355,4 @@ The following file output is generated for at a glance review:
 
 - Everything is a string. It's in the source as `1`? Cool, now it's `"1"`. Types are hard and too complicated for this use-case.
 - Inheritance is not handled. If your API has parent class functionality, this will not see it. 
-- If default routing information is defined in another file such as `program.cs` this program cannot currently use it. For example defining the routing pattern in `program.cs` and then not adding `[Route]` to controllers will result in empty accessible URLs from this tool
+- Default routes are only read from `MapControllerRoute` and `MapDefaultControllerRoute`, and the pattern must be a plain string containing `{controller}` and `{action}`. Other patterns are skipped without a warning. This includes patterns held in variables, `MapAreaControllerRoute`, `MapGroup` prefixes and custom conventions.

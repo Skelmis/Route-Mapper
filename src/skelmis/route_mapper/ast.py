@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from collections.abc import Sequence
 from modulefinder import replacePackageMap
 from typing import Any
 
@@ -216,10 +217,7 @@ class APIClass:
             if attr.name.startswith("Http"):
                 if attr.arguments is None:
                     # [HttpGet]
-                    if "[action]" in class_base:
-                        # [Route("[controller]/[action]")]
-                        base_route = class_base.replace("[action]", method.method_name)
-
+                    base_route = class_base.replace("[action]", method.method_name)
                     continue
 
                 method_route = attr.arguments[0]
@@ -252,6 +250,35 @@ class APIClass:
 
         if not routes and base_route is not None and base_route:
             routes.append(base_route)
+
+        return routes
+
+    def uses_conventional_routing(self, method: Method) -> bool:
+        # Attribute routes opt out of conventional routing, and [ApiController] requires them
+        if any(attr.name in ("Route", "ApiController") for attr in self.attributes):
+            return False
+
+        return not method.has_route_attribute and not any(
+            attr.name.startswith("Http")
+            and attr.arguments
+            and not re.match(r"^ *[a-zA-Z0-9]+ ?=", attr.arguments[0])
+            for attr in method.attributes
+        )
+
+    def get_conventional_routes(self, method: Method, patterns: Sequence[str]) -> list[str]:
+        routes: list[str] = []
+        for pattern in patterns:
+            values = {"controller": self.cleaned_class_name, "action": method.method_name}
+            if self.area:
+                values["area"] = self.area
+
+            # {controller=Home}, {action}, {area:exists}. Others such as {id?} are kept
+            found = set(re.findall(r"{(controller|action|area)\b[^}]*}", pattern))
+            if found != set(values):
+                continue
+
+            url = re.sub(r"{(controller|action|area)\b[^}]*}", lambda m: values[m[1]], pattern)
+            routes.append("/" + url.removeprefix("/"))
 
         return routes
 
@@ -421,3 +448,31 @@ def file_to_api_class(file_content: str) -> APIClass:
     rm_ast_walker = RMAstWalker()
     rm_ast_walker.walk(source_ast.root_node())
     return rm_ast_walker.api_class
+
+
+class ConventionalRouteWalker(ASTVisitor):
+    def __init__(self):
+        self.patterns: list[str] = []
+
+    def visit(self, node: Node):
+        if node.type != "invocation_expression":
+            return
+
+        method_name = node.child_by_field_name("function").text.decode().split(".")[-1]
+        if method_name == "MapDefaultControllerRoute":
+            self.patterns.append("{controller=Home}/{action=Index}/{id?}")
+        elif method_name == "MapControllerRoute":
+            arguments = node.child_by_field_name("arguments").named_children
+            named = [a for a in arguments if a.text.decode().startswith("pattern:")]
+            argument = named[0] if named else arguments[1]
+            literal = argument.named_children[-1]
+            if literal.type == "string_literal":
+                self.patterns.append(literal.text.decode()[1:-1])
+
+
+def file_to_conventional_routes(file_content: str) -> list[str]:
+    """Extract conventional route patterns from Program.cs or Startup.cs"""
+    source_ast: SourceCodeAST = code_ast.ast(file_content, lang="c_sharp")
+    walker = ConventionalRouteWalker()
+    walker.walk(source_ast.root_node())
+    return walker.patterns

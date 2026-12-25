@@ -7,9 +7,16 @@ from skelmis.route_mapper import rules
 
 
 def main():
-    base_path: Path = Path(
-        "/home/skelmis/tmp/chsarp_ast/WebApplication1/WebApplication1/Controllers"
-    )
+    # Run this from the folder containing Program.cs
+    base_path: Path = Path.cwd()
+    startup_files = [f for f in base_path.glob("*.cs") if f.name in ("Program.cs", "Startup.cs")]
+    if not startup_files:
+        sys.exit(f"No Program.cs or Startup.cs in {base_path}")
+
+    conventional_routes: list[str] = []
+    for file in startup_files:
+        conventional_routes.extend(route_mapper.file_to_conventional_routes(file.read_text()))
+
     api_classes: list[route_mapper.transform.APIClass] = []
     output_folder: Path = Path("output")
     controllers_folder = output_folder / "controllers"
@@ -22,14 +29,16 @@ def main():
         try:
             api_class: route_mapper.ast.APIClass = route_mapper.file_to_api_class(file_content)
             route_class: route_mapper.transform.APIClass = route_mapper.transform_ast_to_routes(
-                api_class
+                api_class, conventional_routes
             )
         except:
             print(f"Error while working on file {file}, skipping", file=sys.stderr)
             continue
 
         api_classes.append(route_class)
-        with open(output_folder / "controllers" / f"{file.name}.json", "w") as f:
+        # Areas can reuse controller names, so keep the folder in the file name
+        output_name = ".".join(file.relative_to(base_path).parts)
+        with open(controllers_folder / f"{output_name}.json", "w") as f:
             f.write(json.dumps(route_class.as_dict(), indent=4))
 
     implicit_routes: rules.ImplicitRoutes = rules.get_implicit_routes(*api_classes)
