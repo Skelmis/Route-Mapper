@@ -137,7 +137,7 @@ def test_route_authorisation(route_map, class_attrs, method_attrs, required, pol
     [
         ("public", ["public"]),
         ("public sealed partial", ["public", "sealed", "partial"]),
-        ("internal abstract", ["internal", "abstract"]),
+        ("internal sealed", ["internal", "sealed"]),
         ("", []),
     ],
 )

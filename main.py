@@ -24,12 +24,19 @@ def main():
     controllers_folder.mkdir(parents=True, exist_ok=True)
     rules_folder.mkdir(parents=True, exist_ok=True)
 
+    # Read everything first, as a controller can inherit from a class in another file
+    classes_per_file: dict[Path, list[route_mapper.ast.APIClass]] = {}
     for file in base_path.rglob("*.cs"):
-        # A controller can be in any file, and a file can have several
+        try:
+            classes_per_file[file] = route_mapper.file_to_classes(file.read_text())
+        except:
+            print(f"Error while working on file {file}, skipping", file=sys.stderr)
+
+    for file, controllers in route_mapper.get_controllers(classes_per_file).items():
         try:
             route_classes: list[route_mapper.transform.APIClass] = [
                 route_mapper.transform_ast_to_routes(api_class, conventional_routes)
-                for api_class in route_mapper.file_to_api_classes(file.read_text())
+                for api_class in controllers
             ]
         except:
             print(f"Error while working on file {file}, skipping", file=sys.stderr)
