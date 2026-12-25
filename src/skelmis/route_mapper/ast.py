@@ -341,7 +341,12 @@ class RMAstWalker(ASTVisitor):
                     method_identifiers.append(node.children[0].text.decode())
                 case "parameter_list":
                     for arg_node in node.named_children:
-                        arguments.append(self.extract_argument(arg_node))
+                        if arg_node.type == "parameter":
+                            arguments.append(self.extract_argument(arg_node))
+
+                    if node.child_by_field_name("type") is not None:
+                        # A params argument has no node of its own, its parts are on the list
+                        arguments.append(self.extract_argument(node))
 
         return Method(
             attributes=attributes,
