@@ -1,6 +1,6 @@
 import pytest
 
-from skelmis.route_mapper import file_to_api_class, transform_ast_to_routes
+from skelmis.route_mapper import file_to_api_classes, transform_ast_to_routes
 
 
 def _source(body: str = "", *, attrs: str = "", modifiers: str = "public") -> str:
@@ -10,7 +10,7 @@ def _source(body: str = "", *, attrs: str = "", modifiers: str = "public") -> st
 @pytest.fixture
 def parse():
     """Build a FooController around `body` and return its ast.APIClass."""
-    return lambda body="", **kwargs: file_to_api_class(_source(body, **kwargs))
+    return lambda body="", **kwargs: file_to_api_classes(_source(body, **kwargs))[0]
 
 
 @pytest.fixture

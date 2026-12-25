@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from skelmis.route_mapper import file_to_api_class, file_to_api_classes
+from skelmis.route_mapper import file_to_api_classes
 
 README = Path(__file__).parent.parent / "readme.md"
 
@@ -14,29 +14,13 @@ def test_readme_example_output_is_accurate():
     source = re.search(r"```c#\n(.*?)```", readme, re.DOTALL).group(1)
     expected = json.loads(re.search(r"```json\n(.*?)```", readme, re.DOTALL).group(1))
 
-    assert file_to_api_class(source).as_dict() == expected
-
-
-def test_file_without_a_class_returns_none():
-    assert file_to_api_class("public interface IFoo {}") is None
+    assert [api_class.as_dict() for api_class in file_to_api_classes(source)] == [expected]
 
 
 @pytest.mark.parametrize("namespace", ["namespace X.Y; %s", "namespace X.Y { %s }"])
 def test_class_is_found_inside_namespace(namespace):
-    assert file_to_api_class(namespace % "public class FooController {}").class_name == (
-        "FooController"
-    )
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "public class FooController {} public class FooDto {}",
-        "public class FooController { public class FooDto {} }",
-    ],
-)
-def test_controller_is_kept_when_file_has_other_classes(source):
-    assert file_to_api_class(source).class_name == "FooController"
+    (api_class,) = file_to_api_classes(namespace % "public class FooController {}")
+    assert api_class.class_name == "FooController"
 
 
 @pytest.mark.parametrize(
@@ -44,6 +28,8 @@ def test_controller_is_kept_when_file_has_other_classes(source):
     [
         ("class FooController {} class BarController {}", ["FooController", "BarController"]),
         ("class FooDto {} class FooController {}", ["FooController"]),
+        ("class FooController {} class FooDto {}", ["FooController"]),
+        ("class FooController { class FooDto {} }", ["FooController"]),
         # The name doesn't matter with an attribute or a controller as the base class
         ("class FooDto {} [ApiController] class Foo {}", ["Foo"]),
         ("[Controller] class Foo {}", ["Foo"]),
@@ -56,6 +42,7 @@ def test_controller_is_kept_when_file_has_other_classes(source):
         ("class Foo { class BarController {} }", []),
         ("class Foo : IFooController {}", []),
         ("class Foo : Bar {}", []),
+        ("interface IFoo {}", []),
     ],
 )
 def test_every_controller_in_a_file_is_found(source, expected):

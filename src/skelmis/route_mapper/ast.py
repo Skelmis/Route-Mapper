@@ -287,14 +287,12 @@ class APIClass:
 # noinspection PyMethodMayBeStatic
 class RMAstWalker(ASTVisitor):
     def __init__(self):
-        self.api_classes: list[APIClass] = []
         self.controllers: list[APIClass] = []
 
     def visit(self, node: Node) -> bool | None:
         match node.type:
             case "class_declaration":
                 api_class = self.build_class(node)
-                self.api_classes.append(api_class)
                 if self.is_controller(api_class, node):
                     self.controllers.append(api_class)
 
@@ -447,22 +445,12 @@ class RMAstWalker(ASTVisitor):
         return value
 
 
-def walk_file(file_content: str) -> RMAstWalker:
+def file_to_api_classes(file_content: str) -> list[APIClass]:
+    """Every controller in the file"""
     source_ast: SourceCodeAST = code_ast.ast(file_content, lang="c_sharp")
     rm_ast_walker = RMAstWalker()
     rm_ast_walker.walk(source_ast.root_node())
-    return rm_ast_walker
-
-
-def file_to_api_class(file_content: str) -> APIClass | None:
-    """The first controller in the file, otherwise the first class"""
-    walker = walk_file(file_content)
-    return next(iter(walker.controllers or walker.api_classes), None)
-
-
-def file_to_api_classes(file_content: str) -> list[APIClass]:
-    """Every controller in the file"""
-    return walk_file(file_content).controllers
+    return rm_ast_walker.controllers
 
 
 class ConventionalRouteWalker(ASTVisitor):
