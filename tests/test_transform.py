@@ -22,6 +22,7 @@ def bug(*values, reason):
         ('[Route("api")]', '[Route("[controller]/[action]")]', ["api/Foo/List"]),
         ('[Route("api/[action]")]', "[HttpGet]", ["api/List"]),
         ('[Route("api/[action]")]', '[HttpGet("a")]', ["api/List/a"]),
+        ('[Route("api")]', "[HttpGet]", ["api"]),
         # Name is not a route template
         ('[Route("api")]', '[HttpGet(Name = "B")]', ["api"]),
         ('[Route("api/[action]")]', '[HttpGet(Name = "B")]', ["api/List"]),
@@ -33,7 +34,6 @@ def bug(*values, reason):
         # Implicit routes fall back to the class route
         ('[Route("api")]', "", ["api"]),
         ('[Route("api/[action]")]', "", ["api/List"]),
-        bug('[Route("api")]', "[HttpGet]", ["api"], reason="bare verbs lose the class route"),
         bug('[Route("api")]', '[HttpGet("~/a")]', ["/a"], reason="~/ is not seen as absolute"),
         bug(
             '[Route("v1")] [Route("v2")]',

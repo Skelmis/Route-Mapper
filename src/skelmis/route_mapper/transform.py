@@ -1,4 +1,5 @@
 import dataclasses
+from collections.abc import Sequence
 from typing import Any
 
 from skelmis.route_mapper import ast
@@ -54,7 +55,9 @@ class APIClass:
         return dataclasses.asdict(self)
 
 
-def transform_ast_to_routes(ast_api_class: ast.APIClass) -> APIClass:
+def transform_ast_to_routes(
+    ast_api_class: ast.APIClass, conventional_routes: Sequence[str] = ()
+) -> APIClass:
     routes: list[Route] = []
     authorisation_policies = ast_api_class.get_authorization_polices()
     for method in ast_api_class.methods:
@@ -80,7 +83,12 @@ def transform_ast_to_routes(ast_api_class: ast.APIClass) -> APIClass:
             controller=ast_api_class.class_name,
         )
 
-        if route.is_implicit_route:
+        if conventional_routes and ast_api_class.uses_conventional_routing(method):
+            route.accessible_at_urls = ast_api_class.get_conventional_routes(
+                method, conventional_routes
+            )
+
+        elif route.is_implicit_route:
             # Need to set how it is route-able
             class_base = ast_api_class.get_class_route()
             if "[action]" in class_base:
