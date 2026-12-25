@@ -41,6 +41,49 @@ def test_routes_are_grouped_by_authorisation(route_map):
     }
 
 
+@pytest.mark.parametrize(
+    "first, second, expected",
+    [
+        ('"P"', 'Policy = "P"', ["P"]),
+        ('Roles = "A,B"', 'Roles = "B, A,"', ["Roles = A, B"]),
+        (
+            '"P", AuthenticationSchemes = "X,Y"',
+            'AuthenticationSchemes = "Y,X", Policy = "P"',
+            ["AuthenticationSchemes = X, Y", "P"],
+        ),
+        # Splitting an expression on its commas would scramble it
+        ('Roles = R.B + "," + R.A', 'Roles = R.B + "," + R.A', ['Roles = R.B + "," + R.A']),
+    ],
+)
+def test_equivalent_policies_share_a_group(route_map, first, second, expected):
+    api_class = route_map(f"""
+        [Authorize({first})] public int A() {{}}
+        [Authorize({second})] public int B() {{}}
+        """)
+
+    (group,) = rules.get_routes_group_by_authz(api_class).routes
+
+    assert group.applied_policies == expected
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        ('Roles = "A"', 'Roles = "A,B"'),
+        ('"A"', 'Roles = "A"'),
+        # One attribute needs either role, two attributes need both
+        ('Roles = "A,B"', 'Roles = "A"), Authorize(Roles = "B"'),
+    ],
+)
+def test_different_policies_stay_apart(route_map, first, second):
+    api_class = route_map(f"""
+        [Authorize({first})] public int A() {{}}
+        [Authorize({second})] public int B() {{}}
+        """)
+
+    assert len(rules.get_routes_group_by_authz(api_class).routes) == 2
+
+
 def test_authentication_without_a_policy_is_its_own_group(route_map):
     api_class = route_map("[Authorize] public int A() {} public int B() {}")
 
