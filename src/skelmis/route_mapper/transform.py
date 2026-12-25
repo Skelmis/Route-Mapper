@@ -44,8 +44,8 @@ class Route:
 class APIClass:
     class_name: str
     is_public_class: bool
-    base_api_route: str
-    base_api_route_raw: str
+    base_api_route: list[str]
+    base_api_route_raw: list[str]
     requires_authentication: bool
     authorisation_policies: list[str]
     attributes: list[Attribute] = dataclasses.field(default_factory=list)
@@ -90,15 +90,10 @@ def transform_ast_to_routes(
 
         elif route.is_implicit_route:
             # Need to set how it is route-able
-            class_base = ast_api_class.get_class_route()
-            if "[action]" in class_base:
-                # Gets its own route
+            # Without [action] it has to share with other routes
+            # on the base controller route level, shame
+            for class_base in ast_api_class.get_class_routes() or [""]:
                 route.accessible_at_urls.append(class_base.replace("[action]", method.method_name))
-
-            else:
-                # Has to share with other routes on the
-                # base controller route level, shame
-                route.accessible_at_urls.append(class_base)
 
         routes.append(route)
 
@@ -107,8 +102,8 @@ def transform_ast_to_routes(
         routes=routes,
         class_name=ast_api_class.class_name,
         is_public_class=ast_api_class.is_public_class,
-        base_api_route=ast_api_class.get_class_route(),
-        base_api_route_raw=ast_api_class.get_class_route(replace=False),
+        base_api_route=ast_api_class.get_class_routes(),
+        base_api_route_raw=ast_api_class.get_class_routes(replace=False),
         requires_authentication=ast_api_class.requires_authentication,
         authorisation_policies=authorisation_policies,
     )

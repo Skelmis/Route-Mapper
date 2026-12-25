@@ -52,7 +52,6 @@ def test_authentication_without_a_policy_is_its_own_group(route_map):
     ]
 
 
-@pytest.mark.xfail(reason="inherited policies are appended to the route's own list")
 def test_grouping_does_not_modify_its_input(route_map):
     api_class = route_map('[Authorize("P")] public int A() {}', attrs='[Authorize("C")]')
     before = api_class.as_dict()

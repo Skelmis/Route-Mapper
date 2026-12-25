@@ -9,10 +9,6 @@ from skelmis.route_mapper import file_to_api_class
 README = Path(__file__).parent.parent / "readme.md"
 
 
-def bug(*values, reason):
-    return pytest.param(*values, marks=pytest.mark.xfail(reason=reason))
-
-
 def test_readme_example_output_is_accurate():
     readme = README.read_text(encoding="utf-8")
     source = re.search(r"```c#\n(.*?)```", readme, re.DOTALL).group(1)
@@ -35,14 +31,8 @@ def test_class_is_found_inside_namespace(namespace):
 @pytest.mark.parametrize(
     "source",
     [
-        bug(
-            "public class FooController {} public class FooDto {}",
-            reason="the last class in the file wins",
-        ),
-        bug(
-            "public class FooController { public class FooDto {} }",
-            reason="nested classes replace the controller",
-        ),
+        "public class FooController {} public class FooDto {}",
+        "public class FooController { public class FooDto {} }",
     ],
 )
 def test_controller_is_kept_when_file_has_other_classes(source):
@@ -55,8 +45,14 @@ def test_controller_is_kept_when_file_has_other_classes(source):
         ("public", True),
         ("internal", False),
         ("", False),
-        bug("public sealed", True, reason="only the last class modifier is checked"),
-        bug("public partial", True, reason="only the last class modifier is checked"),
+        (
+            "public sealed",
+            True,
+        ),
+        (
+            "public partial",
+            True,
+        ),
     ],
 )
 def test_class_visibility(parse, modifiers, expected):
@@ -88,20 +84,31 @@ def test_method_visibility(parse, modifiers, expected):
         ('[Route(@"a/b")]', "Route", ["a/b"]),
         ("[Route(Routes.Base)]", "Route", ["Routes.Base"]),
         ("[Authorize(Policy = Policies.Admin)]", "Authorize", ["Policy = Policies.Admin"]),
+        ('[HttpGetAttribute("a")]', "HttpGet", ["a"]),
+        ("[Produces<My.Dto>(200)]", "Produces", ["200"]),
+        ("[Authorize(nameof(Admin))]", "Authorize", ["nameof(Admin)"]),
+        ('[Route(@"")]', "Route", [""]),
+        (r'[Route("{id:regex(^\\d+$)}")]', "Route", [r"{id:regex(^\\d+$)}"]),
         ("[Range(1, 10)]", "Range", ["1", "10"]),
-        bug("[HttpGet()]", "HttpGet", None, reason="empty parentheses become the argument '()'"),
-        bug('[HttpGet("")]', "HttpGet", [""], reason="an empty string keeps its quotes"),
-        bug(
+        (
+            "[HttpGet()]",
+            "HttpGet",
+            None,
+        ),
+        (
+            '[HttpGet("")]',
+            "HttpGet",
+            [""],
+        ),
+        (
             "[Route(My.Routes.Base)]",
             "Route",
             ["My.Routes.Base"],
-            reason="constants with more than one dot are split",
         ),
-        bug(
+        (
             '[Microsoft.AspNetCore.Mvc.HttpGet("a")]',
             "HttpGet",
             ["a"],
-            reason="namespace-qualified attributes crash the parser",
         ),
     ],
 )
@@ -124,10 +131,30 @@ def test_multiple_attributes_keep_their_order(parse, attributes):
         ("Foo? x", "Foo", True, None),
         ("int x = 5", "int", False, "5"),
         ("string? x = null", "string", True, "null"),
-        bug("Foo x", "Foo", False, None, reason="class types are dropped"),
-        bug("List<int> x", "List<int>", False, None, reason="generic types are dropped"),
-        bug("int[] x", "int[]", False, None, reason="array types are dropped"),
-        bug("List<int>? x", "List<int>", True, None, reason="nullable generics raise"),
+        (
+            "Foo x",
+            "Foo",
+            False,
+            None,
+        ),
+        (
+            "List<int> x",
+            "List<int>",
+            False,
+            None,
+        ),
+        (
+            "int[] x",
+            "int[]",
+            False,
+            None,
+        ),
+        (
+            "List<int>? x",
+            "List<int>",
+            True,
+            None,
+        ),
     ],
 )
 def test_method_argument_parsing(parse, argument, argument_type, is_nullable, default):
@@ -143,9 +170,9 @@ def test_method_argument_parsing(parse, argument, argument_type, is_nullable, de
     "return_type",
     [
         "Task<IActionResult>",
-        bug("IActionResult", reason="only generic return types are captured"),
-        bug("void", reason="only generic return types are captured"),
-        bug("int[]", reason="only generic return types are captured"),
+        "IActionResult",
+        "void",
+        "int[]",
     ],
 )
 def test_return_type(parse, return_type):

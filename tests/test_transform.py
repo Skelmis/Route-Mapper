@@ -1,10 +1,6 @@
 import pytest
 
 
-def bug(*values, reason):
-    return pytest.param(*values, marks=pytest.mark.xfail(reason=reason))
-
-
 @pytest.mark.parametrize(
     "class_attrs, method_attrs, expected",
     [
@@ -31,27 +27,33 @@ def bug(*values, reason):
         ("", "[HttpGet]", []),
         # AcceptVerbs
         ('[Route("/api/[action]")]', '[AcceptVerbs("GET")]', ["/api/List"]),
+        # A bare verb next to a templated one still serves the class route
+        ('[Route("api")]', '[HttpGet("a")] [HttpPost]', ["api/a", "api"]),
+        ('[Route("v1")] [Route("v2")]', '[HttpGet("/a")]', ["/a"]),
+        ('[Route("v1")] [Route("v2")]', "", ["v1", "v2"]),
+        ('[Route("api")]', '[HttpGet("")]', ["api"]),
         # Implicit routes fall back to the class route
         ('[Route("api")]', "", ["api"]),
         ('[Route("api/[action]")]', "", ["api/List"]),
-        bug('[Route("api")]', '[HttpGet("~/a")]', ["/a"], reason="~/ is not seen as absolute"),
-        bug(
+        (
+            '[Route("api")]',
+            '[HttpGet("~/a")]',
+            ["/a"],
+        ),
+        (
             '[Route("v1")] [Route("v2")]',
             '[HttpGet("a")]',
             ["v1/a", "v2/a"],
-            reason="only the last class route is used",
         ),
-        bug(
+        (
             '[Route("api")]',
             '[AcceptVerbs("GET")]',
             ["api"],
-            reason="relative class routes are joined to themselves",
         ),
-        bug(
+        (
             '[Route("/api")]',
             '[AcceptVerbs("GET", Route = "a")]',
             ["/api/a"],
-            reason="the Route argument of AcceptVerbs is ignored",
         ),
     ],
 )
@@ -67,10 +69,9 @@ def test_accessible_urls(route_map, class_attrs, method_attrs, expected):
         ("[HttpGet] [HttpDelete]", ["GET", "DELETE"]),
         ('[AcceptVerbs("get", "Post")]', ["GET", "POST"]),
         ('[Route("a")]', []),
-        bug(
+        (
             '[AcceptVerbs("GET", Route = "a")]',
             ["GET"],
-            reason="the Route argument of AcceptVerbs is listed as a verb",
         ),
     ],
 )
@@ -115,13 +116,12 @@ def test_methods_that_are_not_actions_are_skipped(route_map):
         ("[Authorize]", "[AllowAnonymous]", False, [], []),
         ("[AllowAnonymous]", '[Authorize("P")]', False, [], []),
         ("", '[AllowAnonymous] [Authorize("P")]', False, [], []),
-        bug(
+        (
             "",
             '[Authorize(Policy = "P", Roles = "R")]',
             True,
             ["Policy = P", "Roles = R"],
             [],
-            reason="only the first Authorize argument is kept",
         ),
     ],
 )
@@ -133,9 +133,9 @@ def test_route_authorisation(route_map, class_attrs, method_attrs, required, pol
 
 
 def test_class_level_fields(route_map):
-    api_class = route_map(attrs='[Authorize("P")] [Route("api/[controller]")]')
+    api_class = route_map(attrs='[Authorize("P")] [Route("v1/[controller]")] [Route("v2")]')
     assert api_class.class_name == "FooController"
-    assert api_class.base_api_route == "api/Foo"
-    assert api_class.base_api_route_raw == "api/[controller]"
+    assert api_class.base_api_route == ["v1/Foo", "v2"]
+    assert api_class.base_api_route_raw == ["v1/[controller]", "v2"]
     assert api_class.requires_authentication is True
     assert api_class.authorisation_policies == ["P"]
