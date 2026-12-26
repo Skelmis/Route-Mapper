@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from collections import defaultdict
 from collections.abc import Sequence
 from modulefinder import replacePackageMap
 from typing import Any
@@ -12,6 +13,8 @@ from tree_sitter import Node
 
 # Name = "GetWeatherForecast", as opposed to a positional argument
 NAMED_ARGUMENT = re.compile(r"^\w+ = ")
+# These have no auth or routes of their own
+FRAMEWORK_CONTROLLERS = ("Controller", "ControllerBase")
 
 
 @dataclasses.dataclass
@@ -39,6 +42,7 @@ class Method:
     method_name: str
     is_public_method: bool
     return_type: str
+    is_override: bool = False
     arguments: list[Argument] = dataclasses.field(default_factory=list)
     attributes: list[Attribute] = dataclasses.field(default_factory=list)
 
@@ -120,6 +124,11 @@ class APIClass:
     class_name: str
     # With partial, other parts can hold routes and auth this part doesn't show
     modifiers: list[str] = dataclasses.field(default_factory=list)
+    type_parameters: list[str] = dataclasses.field(default_factory=list)
+    base_class: str | None = None
+    base_type_arguments: list[str] = dataclasses.field(default_factory=list)
+    # Anything inherited from this class is missing. Set by get_controllers
+    unresolved_base_class: str | None = None
     attributes: list[Attribute] = dataclasses.field(default_factory=list)
     methods: list[Method] = dataclasses.field(default_factory=list)
 
@@ -288,43 +297,23 @@ class APIClass:
 # noinspection PyMethodMayBeStatic
 class RMAstWalker(ASTVisitor):
     def __init__(self):
-        self.controllers: list[APIClass] = []
+        self.classes: list[APIClass] = []
 
     def visit(self, node: Node) -> bool | None:
         match node.type:
             case "class_declaration":
-                api_class = self.build_class(node)
-                if self.is_controller(api_class, node):
-                    self.controllers.append(api_class)
-
+                self.classes.append(self.build_class(node))
                 # Nested classes are never controllers
                 return False
-
-    def is_controller(self, api_class: APIClass, class_node: Node) -> bool:
-        attributes = {attr.name for attr in api_class.attributes}
-        if "NonController" in attributes:
-            return False
-
-        if api_class.class_name.endswith("Controller") or attributes & {
-            "ApiController",
-            "Controller",
-        }:
-            return True
-
-        for child in class_node.named_children:
-            if child.type == "base_list":
-                # The base class always comes before any interfaces
-                base = child.named_children[0].text.decode().split("<")[0].split(".")[-1]
-                is_interface = re.match(r"I[A-Z]", base) is not None
-                return base.endswith(("Controller", "ControllerBase")) and not is_interface
-
-        return False
 
     def build_class(self, class_node: Node) -> APIClass:
         attached_attributes: list[Attribute] = []
         methods: list[Method] = []
         class_name: str | None = None
         modifiers: list[str] = []
+        type_parameters: list[str] = []
+        base_class: str | None = None
+        base_type_arguments: list[str] = []
         for child in class_node.children:
             match child.type:
                 case "attribute_list":
@@ -333,6 +322,10 @@ class RMAstWalker(ASTVisitor):
                     modifiers.append(child.text.decode())
                 case "identifier":
                     class_name = child.text.decode()
+                case "type_parameter_list":
+                    type_parameters = [n.text.decode() for n in child.named_children]
+                case "base_list":
+                    base_class, base_type_arguments = self.extract_base_class(child)
                 case "declaration_list":
                     for class_declaration in child.children:
                         match class_declaration.type:
@@ -344,7 +337,30 @@ class RMAstWalker(ASTVisitor):
             methods=methods,
             class_name=class_name,
             modifiers=modifiers,
+            type_parameters=type_parameters,
+            base_class=base_class,
+            base_type_arguments=base_type_arguments,
         )
+
+    def extract_base_class(self, base_list_node: Node) -> tuple[str | None, list[str]]:
+        # The base class always comes before any interfaces
+        node = next(n for n in base_list_node.named_children if n.type != "comment")
+        while (name_node := node.child_by_field_name("name")) is not None:
+            # Namespace.BaseController
+            node = name_node
+
+        type_arguments: list[str] = []
+        if node.type == "generic_name":
+            # BaseController<Foo>
+            node, arguments_node = node.named_children
+            type_arguments = [n.text.decode() for n in arguments_node.named_children]
+
+        name = node.text.decode()
+        if re.match(r"I[A-Z]", name):
+            # Only the naming convention tells an interface apart from a class
+            return None, []
+
+        return name, type_arguments
 
     def build_class_methods(self, method_node: Node) -> Method:
         attributes: list[Attribute] = []
@@ -372,6 +388,7 @@ class RMAstWalker(ASTVisitor):
             attributes=attributes,
             return_type=return_type,
             is_public_method="public" in method_identifiers,
+            is_override="override" in method_identifiers,
             method_name=method_name,
             arguments=arguments,
         )
@@ -446,12 +463,127 @@ class RMAstWalker(ASTVisitor):
         return value
 
 
-def file_to_api_classes(file_content: str) -> list[APIClass]:
-    """Every controller in the file"""
+def inherit_attributes(
+    own: list[Attribute], inherited: list[Attribute], route_names: tuple[str, ...]
+) -> list[Attribute]:
+    # Everything adds up, except that any route replaces all the inherited ones
+    has_route = any(attr.name.startswith(route_names) for attr in own)
+    return own + [
+        attr for attr in inherited if not (has_route and attr.name.startswith(route_names))
+    ]
+
+
+def inherit_methods(
+    own: list[Method], inherited: list[Method], has_unresolved_base: bool
+) -> list[Method]:
+    methods: list[Method] = []
+    remaining = list(inherited)
+    for method in own:
+        if method.is_override:
+            types = [arg.argument_type for arg in method.arguments]
+            matches = [
+                base
+                for base in remaining
+                if base.method_name == method.method_name and len(base.arguments) == len(types)
+            ]
+            # Types can differ when the base is generic, so they only decide between overloads
+            matches.sort(key=lambda base: [arg.argument_type for arg in base.arguments] != types)
+            if matches:
+                remaining.remove(matches[0])
+                method = dataclasses.replace(
+                    method,
+                    attributes=inherit_attributes(
+                        method.attributes, matches[0].attributes, ("Route", "Http", "AcceptVerbs")
+                    ),
+                )
+
+            elif not has_unresolved_base:
+                # Overrides a method of the framework, which marks all of those as NonAction
+                method = dataclasses.replace(
+                    method, attributes=method.attributes + [Attribute("NonAction", None)]
+                )
+
+        methods.append(method)
+
+    return methods + remaining
+
+
+def is_controller(class_and_bases: list[APIClass]) -> bool:
+    attributes = {attr.name for api_class in class_and_bases for attr in api_class.attributes}
+    if "NonController" in attributes:
+        return False
+
+    names = [api_class.class_name for api_class in class_and_bases]
+    # The last base may not be in the source, but can still be recognised by name
+    names.append(class_and_bases[-1].base_class or "")
+    return bool(attributes & {"ApiController", "Controller"}) or any(
+        name.endswith(("Controller", "ControllerBase")) for name in names
+    )
+
+
+def get_controllers[File](
+    classes_per_file: dict[File, list[APIClass]],
+) -> dict[File, list[APIClass]]:
+    """The controllers in each file, including what they inherit from classes in any of the files"""
+    classes: dict[tuple[str, int], list[APIClass]] = defaultdict(list)
+    for api_classes in classes_per_file.values():
+        for api_class in api_classes:
+            classes[(api_class.class_name, len(api_class.type_parameters))].append(api_class)
+
+    controllers: dict[File, list[APIClass]] = {}
+    for file, api_classes in classes_per_file.items():
+        controllers[file] = []
+        for api_class in api_classes:
+            class_and_bases = [api_class]
+            unresolved: str | None = None
+            while (last := class_and_bases[-1]).base_class is not None:
+                bases = [
+                    base
+                    for base in classes.get((last.base_class, len(last.base_type_arguments)), [])
+                    # A class can share its name with the library class it extends
+                    if all(base is not seen for seen in class_and_bases)
+                ]
+                if len(bases) != 1:
+                    # Not in the source, or a guess between classes with the same name
+                    if bases or last.base_class not in FRAMEWORK_CONTROLLERS:
+                        unresolved = last.base_class
+
+                    break
+
+                class_and_bases.append(bases[0])
+
+            if "abstract" in api_class.modifiers or not is_controller(class_and_bases):
+                continue
+
+            attributes: list[Attribute] = []
+            methods: list[Method] = []
+            for current in reversed(class_and_bases):
+                attributes = inherit_attributes(current.attributes, attributes, ("Route",))
+                methods = inherit_methods(current.methods, methods, unresolved is not None)
+
+            controllers[file].append(
+                dataclasses.replace(
+                    api_class,
+                    attributes=attributes,
+                    methods=methods,
+                    unresolved_base_class=unresolved,
+                )
+            )
+
+    return controllers
+
+
+def file_to_classes(file_content: str) -> list[APIClass]:
+    """Every top level class in the file, for use with get_controllers"""
     source_ast: SourceCodeAST = code_ast.ast(file_content, lang="c_sharp")
     rm_ast_walker = RMAstWalker()
     rm_ast_walker.walk(source_ast.root_node())
-    return rm_ast_walker.controllers
+    return rm_ast_walker.classes
+
+
+def file_to_api_classes(file_content: str) -> list[APIClass]:
+    """Every controller in the file. Only sees base classes that are in the same file"""
+    return get_controllers({"": file_to_classes(file_content)})[""]
 
 
 class ConventionalRouteWalker(ASTVisitor):

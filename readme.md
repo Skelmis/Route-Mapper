@@ -55,12 +55,19 @@ def main():
     controllers_folder.mkdir(parents=True, exist_ok=True)
     rules_folder.mkdir(parents=True, exist_ok=True)
 
+    # Read everything first, as a controller can inherit from a class in another file
+    classes_per_file: dict[Path, list[route_mapper.ast.APIClass]] = {}
     for file in base_path.rglob("*.cs"):
-        # A controller can be in any file, and a file can have several
+        try:
+            classes_per_file[file] = route_mapper.file_to_classes(file.read_text())
+        except:
+            print(f"Error while working on file {file}, skipping", file=sys.stderr)
+
+    for file, controllers in route_mapper.get_controllers(classes_per_file).items():
         try:
             route_classes: list[route_mapper.transform.APIClass] = [
                 route_mapper.transform_ast_to_routes(api_class, conventional_routes)
-                for api_class in route_mapper.file_to_api_classes(file.read_text())
+                for api_class in controllers
             ]
         except:
             print(f"Error while working on file {file}, skipping", file=sys.stderr)
@@ -223,6 +230,10 @@ The following file output is generated for at a glance review:
     "modifiers": [
         "public"
     ],
+    "type_parameters": [],
+    "base_class": "ControllerBase",
+    "base_type_arguments": [],
+    "unresolved_base_class": null,
     "attributes": [
         {
             "name": "ApiController",
@@ -240,6 +251,7 @@ The following file output is generated for at a glance review:
             "method_name": "GetBase",
             "is_public_method": true,
             "return_type": "IEnumerable<WeatherForecast>",
+            "is_override": false,
             "arguments": [],
             "attributes": [
                 {
@@ -258,6 +270,7 @@ The following file output is generated for at a glance review:
             "method_name": "Get",
             "is_public_method": true,
             "return_type": "IEnumerable<WeatherForecast>",
+            "is_override": false,
             "arguments": [
                 {
                     "argument_type": "int",
@@ -285,6 +298,7 @@ The following file output is generated for at a glance review:
             "method_name": "Post",
             "is_public_method": true,
             "return_type": "IEnumerable<WeatherForecast>",
+            "is_override": false,
             "arguments": [
                 {
                     "argument_type": "int",
@@ -344,6 +358,7 @@ The following file output is generated for at a glance review:
             "method_name": "OopsItsPublic",
             "is_public_method": true,
             "return_type": "IEnumerable<WeatherForecast>",
+            "is_override": false,
             "arguments": [],
             "attributes": []
         },
@@ -351,6 +366,7 @@ The following file output is generated for at a glance review:
             "method_name": "PrivateMethod",
             "is_public_method": false,
             "return_type": "IEnumerable<WeatherForecast>",
+            "is_override": false,
             "arguments": [],
             "attributes": []
         }
@@ -364,7 +380,9 @@ The following file output is generated for at a glance review:
 ### Gotchas
 
 - Everything is a string. It's in the source as `1`? Cool, now it's `"1"`. Types are hard and too complicated for this use-case.
-- Inheritance is not handled. If your API has parent class functionality, this will not see it. 
-- A class counts as a controller if its name ends in `Controller`, it has `[ApiController]` or `[Controller]`, or its base class name ends in `Controller` or `ControllerBase`. Controllers that inherit from a base class with any other name are missed.
+- Inheritance only works for base classes in the folder being searched. If a base class is missing, or several classes share its name, nothing is inherited from it and `unresolved_base_class` in the controller's output names it. Routes on that controller can then be missing, or wrongly show as not needing authentication, so check them by hand. The files in the `rules` folder don't show this.
+- `file_to_api_classes` only sees base classes in the same file. Use `file_to_classes` and `get_controllers`, as in the first script, to cover all files.
+- Abstract controllers are left out, as they can't be reached. Their routes are listed under each controller that inherits from them.
+- A class counts as a controller if its name ends in `Controller`, it has `[ApiController]` or `[Controller]`, or it inherits from a class like that. If the base class isn't in the folder being searched, its name has to end in `Controller` or `ControllerBase`.
 - `partial` classes are not merged. Each part is reported by itself, using only the attributes, base class and modifiers written on that part. This means a route can show as not needing authentication when `[Authorize]` is on another part. Parts that don't look like a controller by themselves are missed. Check these by hand when `modifiers` contains `partial`.
 - Default routes are only read from `MapControllerRoute` and `MapDefaultControllerRoute`, and the pattern must be a plain string containing `{controller}` and `{action}`. Other patterns are skipped without a warning. This includes patterns held in variables, `MapAreaControllerRoute`, `MapGroup` prefixes and custom conventions.

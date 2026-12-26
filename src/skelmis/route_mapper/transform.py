@@ -49,6 +49,8 @@ class APIClass:
     authorisation_policies: list[str]
     # With partial, other parts can hold routes and auth this part doesn't show
     modifiers: list[str] = dataclasses.field(default_factory=list)
+    # Any routes or auth inherited from this class are missing
+    unresolved_base_class: str | None = None
     attributes: list[Attribute] = dataclasses.field(default_factory=list)
     routes: list[Route] = dataclasses.field(default_factory=list)
 
@@ -103,6 +105,7 @@ def transform_ast_to_routes(
         routes=routes,
         class_name=ast_api_class.class_name,
         modifiers=ast_api_class.modifiers,
+        unresolved_base_class=ast_api_class.unresolved_base_class,
         base_api_route=ast_api_class.get_class_routes(),
         base_api_route_raw=ast_api_class.get_class_routes(replace=False),
         requires_authentication=ast_api_class.requires_authentication,
